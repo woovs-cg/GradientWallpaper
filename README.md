@@ -14,7 +14,7 @@
 
 ## Запуск
 
-1. Скачайте и откройте [GradientWallpaper.exe](https://github.com/woovs-cg/daytime-flow/releases/latest).
+1. Скачайте и откройте [DaytimeFlow.exe](https://github.com/woovs-cg/daytime-flow/releases/latest).
 2. Установите флажок **Энергосберегающий режим** для обновления раз в минуту или снимите его для анимации. Нажмите **Включить обои**.
 3. Закройте окно крестиком, чтобы свернуть приложение в область уведомлений. Из меню значка можно открыть окно, приостановить обновление или выйти.
 
@@ -35,4 +35,4 @@
 
 ## Сборка
 
-В PowerShell из папки проекта выполните `./build.ps1`. Скрипт собирает `dist/GradientWallpaper.exe` с помощью компилятора .NET Framework, установленного в Windows.
+В PowerShell из папки проекта выполните `./build.ps1`. Скрипт собирает `dist/DaytimeFlow.exe` с помощью компилятора .NET Framework, установленного в Windows.

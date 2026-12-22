@@ -21,7 +21,7 @@ $arguments = @(
     '/nologo', '/target:winexe', '/platform:anycpu', '/unsafe', '/optimize+', '/codepage:65001',
     '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:Accessibility.dll',
     ('/win32manifest:' + (Join-Path $root 'app.manifest')),
-    ('/out:' + (Join-Path $output 'GradientWallpaper.exe'))
+    ('/out:' + (Join-Path $output 'DaytimeFlow.exe'))
 )
 & $compiler @arguments @sources @resources
 if ($LASTEXITCODE -ne 0) { throw "Compilation failed ($LASTEXITCODE)." }
