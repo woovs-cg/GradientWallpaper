@@ -70,7 +70,7 @@ namespace GradientWallpaper
             BackColor = Canvas;
             ForeColor = White;
             Font = new Font("Segoe UI", 10);
-            Text = "Gradient Wallpaper";
+            Text = AppInfo.DisplayName;
             appIcon = CreateIcon();
             Icon = appIcon;
 
@@ -80,7 +80,7 @@ namespace GradientWallpaper
                 Bounds = new Rectangle(32, 32, 49, 49), Image = brandImage,
                 SizeMode = PictureBoxSizeMode.Zoom, TabStop = false
             });
-            AddLabel(this, "Gradient Wallpaper", 96, 21, 550, 53, 29, White, FontStyle.Bold);
+            AddLabel(this, AppInfo.DisplayName, 96, 21, 550, 53, 29, White, FontStyle.Bold);
             subtitle = AddLabel(this, "", 98, 73, 540, 25, 10.5f, Muted);
             languagePicker = new LanguagePicker
             {
@@ -302,7 +302,7 @@ namespace GradientWallpaper
             live.Text = language[TextKey.BackToNow];
             energySaver.Text = language[TextKey.EnergySaver];
             startup.Text = language[TextKey.Startup];
-            trayOpen.Text = language[TextKey.Open];
+            trayOpen.Text = String.Format(language.Culture, language[TextKey.Open], AppInfo.DisplayName);
             trayExit.Text = language[TextKey.Exit];
             track.SetLanguage(language);
             speed.SetLanguage(language);
@@ -422,7 +422,7 @@ namespace GradientWallpaper
                 SetError(TextKey.WallpaperError, ex);
                 retryAt = DateTime.UtcNow.AddMinutes(1);
                 if (!Visible)
-                    tray.ShowBalloonTip(5000, "Gradient Wallpaper", language[TextKey.WallpaperError], ToolTipIcon.Warning);
+                    tray.ShowBalloonTip(5000, AppInfo.DisplayName, language[TextKey.WallpaperError], ToolTipIcon.Warning);
             }
             finally
             {
@@ -453,7 +453,7 @@ namespace GradientWallpaper
                     ? liveWallpaper != null ? TextKey.LiveActive
                         : appliedMinute.HasValue ? TextKey.EcoActive : TextKey.Pending
                     : TextKey.Disabled)];
-            tray.Text = enabled ? "Gradient Wallpaper · " + language[TextKey.On] : "Gradient Wallpaper";
+            tray.Text = enabled ? AppInfo.DisplayName + " · " + language[TextKey.On] : AppInfo.DisplayName;
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
