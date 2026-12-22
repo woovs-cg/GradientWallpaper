@@ -12,11 +12,16 @@ if (-not [System.IO.File]::Exists($compiler)) {
 
 [System.IO.Directory]::CreateDirectory($output) | Out-Null
 $sources = [System.IO.Directory]::GetFiles((Join-Path $root 'src'), '*.cs')
+$resources = foreach ($kind in 'Locales', 'Flags') {
+    foreach ($file in [System.IO.Directory]::GetFiles((Join-Path $root "assets\$kind"))) {
+        '/resource:' + $file + ',' + $kind + '.' + [System.IO.Path]::GetFileName($file)
+    }
+}
 $arguments = @(
     '/nologo', '/target:winexe', '/platform:anycpu', '/unsafe', '/optimize+', '/codepage:65001',
     '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:Accessibility.dll',
     ('/win32manifest:' + (Join-Path $root 'app.manifest')),
     ('/out:' + (Join-Path $output 'GradientWallpaper.exe'))
 )
-& $compiler @arguments @sources
+& $compiler @arguments @sources @resources
 if ($LASTEXITCODE -ne 0) { throw "Compilation failed ($LASTEXITCODE)." }

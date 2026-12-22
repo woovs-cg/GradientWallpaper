@@ -1,6 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -21,29 +23,47 @@ namespace GradientWallpaper
         private readonly Button live;
         private readonly Button toggle;
         private readonly CheckBox startup;
+        private readonly CheckBox energySaver;
+        private readonly SpeedScale speed;
+        private readonly Label speedValue;
         private readonly Label status;
+        private readonly Label subtitle;
+        private readonly Label dayCycle;
+        private readonly LanguagePicker languagePicker;
         private readonly NotifyIcon tray;
         private readonly ToolStripMenuItem trayToggle;
+        private readonly ToolStripMenuItem trayOpen;
+        private readonly ToolStripMenuItem trayExit;
         private readonly Timer timer;
+        private readonly Timer frameTimer;
         private readonly ContextMenuStrip menu;
         private readonly Icon appIcon;
+        private readonly Bitmap brandImage;
 
+        private Language language = Language.Default;
         private bool enabled;
+        private bool animated;
+        private LiveWallpaper liveWallpaper;
+        private DateTime nextLiveAttempt;
+        private bool liveUnavailable;
+        private readonly Stopwatch motionTime = Stopwatch.StartNew();
+        private double phaseAtChange;
+        private int motionSpeed = 100;
         private bool applying;
         private bool exiting;
         private bool followsClock = true;
         private DateTime? appliedMinute;
         private DateTime retryAt;
-        private string error;
+        private TextKey? error;
         private int revision;
-        private bool changingStartup;
+        private bool syncingSettings;
 
         public MainWindow()
         {
             SuspendLayout();
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
-            ClientSize = new Size(864, 622);
+            ClientSize = new Size(864, 680);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -54,16 +74,32 @@ namespace GradientWallpaper
             appIcon = CreateIcon();
             Icon = appIcon;
 
-            AddLabel(this, "Gradient Wallpaper", 32, 20, 800, 53, 30, White, FontStyle.Bold);
-            AddLabel(this, "Градиентные обои по местному времени", 34, 77, 796, 25, 11, Muted);
+            brandImage = appIcon.ToBitmap();
+            Controls.Add(new PictureBox
+            {
+                Bounds = new Rectangle(32, 32, 49, 49), Image = brandImage,
+                SizeMode = PictureBoxSizeMode.Zoom, TabStop = false
+            });
+            AddLabel(this, "Gradient Wallpaper", 96, 21, 550, 53, 29, White, FontStyle.Bold);
+            subtitle = AddLabel(this, "", 98, 73, 540, 25, 10.5f, Muted);
+            languagePicker = new LanguagePicker
+            {
+                Bounds = new Rectangle(650, 32, 182, 44), BackColor = Canvas, TabIndex = 0
+            };
+            languagePicker.LanguageChosen += ChangeLanguage;
+            Controls.Add(languagePicker);
 
-            preview = new Preview { Bounds = new Rectangle(32, 123, 800, 276), TabStop = false };
+            preview = new Preview { Bounds = new Rectangle(32, 115, 800, 242), TabStop = false };
             Controls.Add(preview);
 
-            var panel = new Panel { Bounds = new Rectangle(32, 418, 800, 115), BackColor = Surface };
+            var panel = new Panel { Bounds = new Rectangle(32, 372, 800, 115), BackColor = Surface, TabIndex = 1 };
             Controls.Add(panel);
-            AddLabel(panel, "Суточный цикл", 18, 10, 420, 30, 12, White, FontStyle.Bold);
-            live = MakeButton("К текущему времени", new Rectangle(589, 8, 193, 34), Surface, Accent);
+            dayCycle = AddLabel(panel, "", 18, 16, 420, 30, 12, White, FontStyle.Bold, autoSize: true);
+            live = new ClockButton
+            {
+                Bounds = new Rectangle(553, 8, 229, 34),
+                BackColor = Surface, Cursor = Cursors.Hand
+            };
             live.Click += (sender, args) => { followsClock = true; RefreshPreview(); };
             panel.Controls.Add(live);
             track = new DayTrack { Bounds = new Rectangle(18, 48, 764, 58), TabIndex = 0 };
@@ -71,40 +107,67 @@ namespace GradientWallpaper
             track.Scrubbed += () => { followsClock = false; RefreshPreview(); };
             panel.Controls.Add(track);
 
+            var settings = new Panel { Bounds = new Rectangle(32, 503, 800, 87), BackColor = Surface, TabIndex = 2 };
+            Controls.Add(settings);
+            energySaver = new CheckBox
+            {
+                Bounds = new Rectangle(18, 25, 291, 38),
+                ForeColor = White, TabIndex = 0
+            };
+            settings.Controls.Add(energySaver);
+
+            speedValue = AddLabel(settings, "", 333, 5, 450, 26, 10, White, FontStyle.Bold, autoSize: true);
+            speed = new SpeedScale
+            {
+                Bounds = new Rectangle(320, 29, 468, 47), BackColor = Surface,
+                ForeColor = Accent, TabIndex = 1
+            };
+            settings.Controls.Add(speed);
+
             startup = new CheckBox
             {
-                Text = "Запускать с Windows",
-                Location = new Point(32, 548),
+                Location = new Point(32, 608),
                 Size = new Size(340, 29),
                 ForeColor = White,
-                TabIndex = 1
+                TabIndex = 3
             };
             Controls.Add(startup);
-            status = AddLabel(this, "", 33, 580, 565, 23, 9.5f, Muted);
-            toggle = MakeButton("", new Rectangle(624, 553, 208, 47), Accent, Canvas);
+            status = AddLabel(this, "", 33, 640, 578, 23, 9.5f, Muted);
+            toggle = MakeButton("", new Rectangle(624, 612, 208, 47), Accent, Canvas);
             toggle.Font = new Font(Font, FontStyle.Bold);
-            toggle.TabIndex = 2;
+            toggle.TabIndex = 4;
             toggle.Click += (sender, args) => Toggle();
             Controls.Add(toggle);
 
             menu = new ContextMenuStrip();
-            menu.Items.Add("Открыть Gradient Wallpaper", null, (sender, args) => Open());
+            trayOpen = new ToolStripMenuItem("", null, (sender, args) => Open());
+            menu.Items.Add(trayOpen);
             trayToggle = new ToolStripMenuItem("", null, (sender, args) => Toggle());
             menu.Items.Add(trayToggle);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Выход", null, (sender, args) => { exiting = true; Close(); });
+            trayExit = new ToolStripMenuItem("", null, (sender, args) => { exiting = true; Close(); });
+            menu.Items.Add(trayExit);
             tray = new NotifyIcon { Icon = appIcon, Visible = true, ContextMenuStrip = menu };
             tray.MouseClick += (sender, args) => { if (args.Button == MouseButtons.Left) Open(); };
 
             try
             {
                 enabled = Desktop.Enabled;
+                animated = Desktop.Animated;
+                motionSpeed = Desktop.MotionSpeed;
                 startup.Checked = Desktop.StartWithWindows;
+                language = Language.Find(Desktop.LanguageCode);
             }
-            catch (Exception ex) { SetError("Не удалось прочитать настройки", ex); }
+            catch (Exception ex) { SetError(TextKey.SettingsRead, ex); }
+            energySaver.Checked = !animated;
+            speed.Value = motionSpeed;
             startup.CheckedChanged += (sender, args) => ChangeStartup();
-            UpdateState();
+            energySaver.CheckedChanged += (sender, args) => ChangeMode();
+            speed.ValueChanged += (sender, args) => ChangeSpeed();
+            ApplyLanguage(language);
 
+            frameTimer = new Timer { Interval = 40 };
+            frameTimer.Tick += (sender, args) => Animate();
             timer = new Timer { Interval = 2000 };
             timer.Tick += (sender, args) => Tick();
             timer.Start();
@@ -121,32 +184,179 @@ namespace GradientWallpaper
             CenterToScreen();
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (SystemInformation.HighContrast) return;
+
+            const int useImmersiveDarkMode = 20;
+            const int captionColor = 35;
+            const int textColor = 36;
+            int dark = 1;
+            int caption = ColorTranslator.ToWin32(Canvas);
+            int text = ColorTranslator.ToWin32(White);
+            DwmSetWindowAttribute(Handle, useImmersiveDarkMode, ref dark, sizeof(int));
+            DwmSetWindowAttribute(Handle, captionColor, ref caption, sizeof(int));
+            DwmSetWindowAttribute(Handle, textColor, ref text, sizeof(int));
+        }
+
         public void Open()
         {
             if (exiting) return;
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             RefreshPreview();
+            SyncFrameTimer();
             Activate();
         }
 
         private void Tick()
         {
-            if (Visible && WindowState != FormWindowState.Minimized && followsClock) RefreshPreview();
+            if (PreviewVisible && !animated && followsClock) RefreshPreview();
+            if (animated && enabled)
+            {
+                try
+                {
+                    if (liveWallpaper != null && !liveWallpaper.RefreshPlacement()) StopLive();
+                    if (liveWallpaper == null && DateTime.UtcNow >= nextLiveAttempt)
+                    {
+                        liveWallpaper = LiveWallpaper.Attach(DateTime.Now.TimeOfDay.TotalMinutes, MotionPhase);
+                        liveUnavailable = false;
+                        error = null;
+                        revision++;
+                        UpdateState();
+                    }
+                }
+                catch (Exception ex) { LiveFailed(ex); }
+            }
+            SyncFrameTimer();
             UpdateWallpaper();
+        }
+
+        private bool PreviewVisible { get { return Visible && WindowState != FormWindowState.Minimized; } }
+        private double MotionPhase
+        {
+            get { return (phaseAtChange + motionTime.Elapsed.TotalSeconds * 2 * Math.PI * motionSpeed / 3200) % (2 * Math.PI); }
+        }
+
+        private void Animate()
+        {
+            double phase = MotionPhase;
+            try
+            {
+                if (liveWallpaper != null) liveWallpaper.DrawFrame(DateTime.Now.TimeOfDay.TotalMinutes, phase);
+            }
+            catch (Exception ex) { LiveFailed(ex); }
+            if (PreviewVisible) RefreshPreview();
+        }
+
+        private void SyncFrameTimer()
+        {
+            if (frameTimer != null)
+                frameTimer.Enabled = !exiting && animated && (liveWallpaper != null || PreviewVisible);
+        }
+
+        private void StopLive()
+        {
+            if (liveWallpaper == null) return;
+            liveWallpaper.Dispose();
+            liveWallpaper = null;
+            appliedMinute = null;
+        }
+
+        private void LiveFailed(Exception exception)
+        {
+            StopLive();
+            Trace.TraceError(exception.ToString());
+            liveUnavailable = true;
+            nextLiveAttempt = DateTime.UtcNow.AddSeconds(10);
+            UpdateState();
         }
 
         private void RefreshPreview()
         {
-            int minute = followsClock ? Sky.Minute(DateTime.Now) : track.Minute;
-            track.Minute = minute;
-            preview.ShowTime(minute, followsClock);
+            double minute = followsClock ? DateTime.Now.TimeOfDay.TotalMinutes : track.Minute;
+            track.Minute = (int)minute;
+            preview.ShowTime(animated ? minute : (int)minute, followsClock, animated, animated ? MotionPhase : 0);
             live.Enabled = !followsClock;
+        }
+
+        private void ChangeLanguage(Language requested)
+        {
+            if (requested == language) return;
+            try
+            {
+                Desktop.LanguageCode = requested.Culture.Name;
+                if (error == TextKey.LanguageSave) error = null;
+            }
+            catch (Exception ex) { SetError(TextKey.LanguageSave, ex); }
+            ApplyLanguage(requested);
+        }
+
+        private void ApplyLanguage(Language selected)
+        {
+            language = selected;
+            languagePicker.SelectLanguage(selected);
+            subtitle.Text = language[TextKey.Subtitle];
+            dayCycle.Text = language[TextKey.DayCycle];
+            live.Text = language[TextKey.BackToNow];
+            energySaver.Text = language[TextKey.EnergySaver];
+            startup.Text = language[TextKey.Startup];
+            trayOpen.Text = language[TextKey.Open];
+            trayExit.Text = language[TextKey.Exit];
+            track.SetLanguage(language);
+            speed.SetLanguage(language);
+            preview.SetLanguage(language);
+            RefreshPreview();
+            UpdateState();
+        }
+
+        private void ChangeMode()
+        {
+            if (syncingSettings) return;
+            try
+            {
+                bool requested = !energySaver.Checked;
+                Desktop.Animated = requested;
+                animated = requested;
+                ResetWallpaperUpdate();
+            }
+            catch (Exception ex)
+            {
+                SetError(TextKey.ModeSave, ex);
+                syncingSettings = true;
+                energySaver.Checked = !animated;
+                syncingSettings = false;
+            }
+            RefreshPreview();
+            UpdateState();
+            Tick();
+        }
+
+        private void ChangeSpeed()
+        {
+            if (syncingSettings) return;
+            try
+            {
+                Desktop.MotionSpeed = speed.Value;
+                phaseAtChange = MotionPhase;
+                motionTime.Restart();
+                motionSpeed = speed.Value;
+                error = null;
+            }
+            catch (Exception ex)
+            {
+                SetError(TextKey.SpeedSave, ex);
+                syncingSettings = true;
+                speed.Value = motionSpeed;
+                syncingSettings = false;
+            }
+            UpdateState();
         }
 
         private void ChangeStartup()
         {
-            if (changingStartup) return;
+            if (syncingSettings) return;
             try
             {
                 Desktop.StartWithWindows = startup.Checked;
@@ -154,10 +364,10 @@ namespace GradientWallpaper
             }
             catch (Exception ex)
             {
-                SetError("Не удалось изменить автозапуск", ex);
-                changingStartup = true;
+                SetError(TextKey.StartupSave, ex);
+                syncingSettings = true;
                 startup.Checked = !startup.Checked;
-                changingStartup = false;
+                syncingSettings = false;
             }
             UpdateState();
         }
@@ -168,21 +378,30 @@ namespace GradientWallpaper
             {
                 Desktop.Enabled = !enabled;
                 enabled = !enabled;
-                revision++;
-                appliedMinute = null;
-                retryAt = DateTime.MinValue;
-                error = null;
+                ResetWallpaperUpdate();
             }
-            catch (Exception ex) { SetError("Не удалось сохранить настройку", ex); }
+            catch (Exception ex) { SetError(TextKey.EnabledSave, ex); }
             UpdateState();
-            UpdateWallpaper();
+            Tick();
+        }
+
+        private void ResetWallpaperUpdate()
+        {
+            StopLive();
+            revision++;
+            appliedMinute = null;
+            retryAt = DateTime.MinValue;
+            nextLiveAttempt = DateTime.MinValue;
+            liveUnavailable = false;
+            error = null;
         }
 
         private async void UpdateWallpaper()
         {
             DateTime now = DateTime.Now;
             var stamp = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMinute));
-            if (exiting || !enabled || applying || appliedMinute == stamp || DateTime.UtcNow < retryAt) return;
+            if (exiting || !enabled || liveWallpaper != null || applying ||
+                appliedMinute == stamp || DateTime.UtcNow < retryAt) return;
 
             int generation = revision;
             applying = true;
@@ -200,10 +419,10 @@ namespace GradientWallpaper
             catch (Exception ex)
             {
                 if (exiting || generation != revision) return;
-                SetError("Не удалось обновить обои. Отключите и включите их снова.", ex);
+                SetError(TextKey.WallpaperError, ex);
                 retryAt = DateTime.UtcNow.AddMinutes(1);
                 if (!Visible)
-                    tray.ShowBalloonTip(5000, "Gradient Wallpaper", error, ToolTipIcon.Warning);
+                    tray.ShowBalloonTip(5000, "Gradient Wallpaper", language[TextKey.WallpaperError], ToolTipIcon.Warning);
             }
             finally
             {
@@ -212,7 +431,7 @@ namespace GradientWallpaper
             }
         }
 
-        private void SetError(string message, Exception exception)
+        private void SetError(TextKey message, Exception exception)
         {
             error = message;
             System.Diagnostics.Trace.TraceError(exception.ToString());
@@ -220,14 +439,21 @@ namespace GradientWallpaper
 
         private void UpdateState()
         {
-            string action = enabled ? "Приостановить обои" : "Включить обои";
+            string action = language[enabled ? TextKey.Pause : TextKey.Enable];
             toggle.Text = action;
             trayToggle.Text = action;
-            status.ForeColor = error == null ? Muted : Alert;
-            status.Text = error ?? (enabled
-                ? (appliedMinute.HasValue ? "Обои активны · обновление каждую минуту" : "Подготовка обоев…")
-                : "Обновление обоев выключено");
-            tray.Text = enabled ? "Gradient Wallpaper · включено" : "Gradient Wallpaper · пауза";
+            speed.Enabled = animated;
+            speedValue.ForeColor = animated ? White : Muted;
+            string speedLabel = language[TextKey.Speed];
+            speedValue.Text = animated ? speedLabel + "  ·  " + speed.Format(motionSpeed) : speedLabel;
+            status.ForeColor = error != null || liveUnavailable ? Alert : Muted;
+            status.Text = language[error ?? (liveUnavailable
+                ? TextKey.LiveFallback
+                : enabled
+                    ? liveWallpaper != null ? TextKey.LiveActive
+                        : appliedMinute.HasValue ? TextKey.EcoActive : TextKey.Pending
+                    : TextKey.Disabled)];
+            tray.Text = enabled ? "Gradient Wallpaper · " + language[TextKey.On] : "Gradient Wallpaper";
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -236,12 +462,15 @@ namespace GradientWallpaper
             {
                 e.Cancel = true;
                 Hide();
+                SyncFrameTimer();
             }
             else
             {
                 exiting = true;
                 tray.Visible = false;
                 timer.Stop();
+                frameTimer.Stop();
+                StopLive();
             }
             base.OnFormClosing(e);
         }
@@ -251,21 +480,27 @@ namespace GradientWallpaper
             if (disposing)
             {
                 if (timer != null) timer.Dispose();
+                if (frameTimer != null) frameTimer.Dispose();
+                StopLive();
                 if (tray != null) tray.Dispose();
                 if (menu != null) menu.Dispose();
             }
             base.Dispose(disposing);
-            if (disposing && appIcon != null) appIcon.Dispose();
+            if (disposing)
+            {
+                if (appIcon != null) appIcon.Dispose();
+                if (brandImage != null) brandImage.Dispose();
+            }
         }
 
         private static Label AddLabel(Control parent, string text, int x, int y, int w, int h,
-            float size, Color color, FontStyle style = FontStyle.Regular)
+            float size, Color color, FontStyle style = FontStyle.Regular, bool autoSize = false)
         {
             var label = new Label
             {
                 Text = text, Bounds = new Rectangle(x, y, w, h),
                 Font = new Font("Segoe UI", size, style), ForeColor = color,
-                AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft
+                AutoSize = autoSize, AutoEllipsis = !autoSize, TextAlign = ContentAlignment.MiddleLeft
             };
             parent.Controls.Add(label);
             return label;
@@ -285,8 +520,74 @@ namespace GradientWallpaper
             return button;
         }
 
+        internal static GraphicsPath Rounded(Rectangle r, int radius)
+        {
+            int d = Math.Max(2, radius * 2);
+            var path = new GraphicsPath();
+            path.AddArc(r.Left, r.Top, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private sealed class ClockButton : Button
+        {
+            private bool hovered;
+            private bool pressed;
+
+            public ClockButton()
+            {
+                FlatStyle = FlatStyle.Flat;
+                DoubleBuffered = true;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics graphics = e.Graphics;
+                graphics.Clear(BackColor);
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                var bounds = Rectangle.Inflate(ClientRectangle, -1, -1);
+                Color fill = Enabled
+                    ? pressed ? Color.FromArgb(63, 55, 88)
+                        : hovered ? Color.FromArgb(53, 47, 75) : Color.FromArgb(43, 39, 62)
+                    : Color.FromArgb(32, 35, 50);
+                bool keyboardFocus = Focused && ShowFocusCues;
+                Color border = keyboardFocus ? Accent
+                    : Enabled ? Color.FromArgb(126, 113, 167) : Color.FromArgb(69, 72, 94);
+                using (var shape = Rounded(bounds, Math.Max(4, Height / 5)))
+                using (var background = new SolidBrush(fill))
+                using (var outline = new Pen(border, keyboardFocus ? 2 : 1))
+                {
+                    graphics.FillPath(background, shape);
+                    graphics.DrawPath(outline, shape);
+                }
+                TextRenderer.DrawText(graphics, Text, Font, bounds, Enabled ? Accent : Muted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            }
+
+            protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hovered = true; Invalidate(); }
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hovered = false; Invalidate(); }
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                base.OnMouseDown(e);
+                pressed = e.Button == MouseButtons.Left;
+                Invalidate();
+            }
+            protected override void OnMouseCaptureChanged(EventArgs e)
+            {
+                base.OnMouseCaptureChanged(e);
+                pressed = false;
+                Invalidate();
+            }
+        }
+
         [DllImport("user32.dll")]
         private static extern bool DestroyIcon(IntPtr icon);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
         private static Icon CreateIcon()
         {
@@ -303,6 +604,10 @@ namespace GradientWallpaper
             private Bitmap image;
             private int minute = -1;
             private bool live;
+            private bool animated;
+            private Language language = Language.Default;
+            private string caption = "";
+            private int captionWidth;
             private readonly Font clockFont = new Font("Segoe UI", 30, FontStyle.Bold);
             private readonly Font captionFont = new Font("Segoe UI", 10);
 
@@ -310,22 +615,38 @@ namespace GradientWallpaper
             {
                 DoubleBuffered = true;
                 AccessibleRole = AccessibleRole.Graphic;
-                AccessibleName = "Предпросмотр обоев";
             }
 
-            public void ShowTime(int value, bool followsClock)
+            public void SetLanguage(Language selected)
             {
-                if (minute != value)
-                {
-                    Bitmap next = Sky.Render(400, 140, value);
-                    if (image != null) image.Dispose();
-                    image = next;
-                    minute = value;
-                }
-                else if (live == followsClock) return;
-                live = followsClock;
-                AccessibleDescription = Sky.Clock(value) + ", " + Sky.Phase(value);
+                language = selected;
+                AccessibleName = selected[TextKey.Preview];
+                if (minute >= 0) UpdateCaption();
                 Invalidate();
+            }
+
+            public void ShowTime(double value, bool followsClock, bool animate, double phase)
+            {
+                int displayedMinute = (int)value;
+                if (minute != displayedMinute || animated != animate || animate)
+                    Sky.Paint(image ?? (image = new Bitmap(480, 145, PixelFormat.Format24bppRgb)), value, phase);
+                else if (live == followsClock) return;
+                animated = animate;
+                if (minute != displayedMinute || live != followsClock)
+                {
+                    live = followsClock;
+                    minute = displayedMinute;
+                    UpdateCaption();
+                }
+                Invalidate();
+            }
+
+            private void UpdateCaption()
+            {
+                string phase = language[Sky.Phase(minute)];
+                caption = phase + "  ·  " + language[live ? TextKey.Now : TextKey.Preview];
+                captionWidth = TextRenderer.MeasureText(caption, captionFont).Width;
+                AccessibleDescription = Sky.Clock(minute) + " · " + phase;
             }
 
             protected override void OnPaint(PaintEventArgs e)
@@ -344,29 +665,18 @@ namespace GradientWallpaper
                     using (var edge = new Pen(Color.FromArgb(85, Color.White)))
                         g.DrawPath(edge, shape);
                 }
-                var ticket = new Rectangle(Scaled(22), Height - Scaled(105), Scaled(224), Scaled(83));
+                var ticket = new Rectangle(Scaled(22), Height - Scaled(105),
+                    Math.Min(Width - Scaled(44), Math.Max(Scaled(224), captionWidth + Scaled(30))), Scaled(83));
                 using (var shape = Rounded(ticket, Scaled(12)))
                 using (var shade = new SolidBrush(Color.FromArgb(225, 18, 19, 35)))
                     g.FillPath(shade, shape);
                 TextRenderer.DrawText(g, Sky.Clock(minute), clockFont,
                     new Point(ticket.Left + Scaled(12), ticket.Top + Scaled(2)), White);
-                TextRenderer.DrawText(g, Sky.Phase(minute) + "  ·  " + (live ? "Сейчас" : "Предпросмотр"),
-                    captionFont, new Point(ticket.Left + Scaled(13), ticket.Top + Scaled(52)), White);
+                TextRenderer.DrawText(g, caption, captionFont,
+                    new Point(ticket.Left + Scaled(13), ticket.Top + Scaled(52)), White);
             }
 
             private int Scaled(int size) { return size * Width / 800; }
-
-            private static GraphicsPath Rounded(Rectangle r, int radius)
-            {
-                int d = Math.Max(2, radius * 2);
-                var path = new GraphicsPath();
-                path.AddArc(r.Left, r.Top, d, d, 180, 90);
-                path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
-                path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-                path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
-                path.CloseFigure();
-                return path;
-            }
 
             protected override void Dispose(bool disposing)
             {
@@ -393,11 +703,15 @@ namespace GradientWallpaper
                 DoubleBuffered = true;
                 TabStop = true;
                 Cursor = Cursors.Hand;
-                AccessibleName = "Время предпросмотра";
-                AccessibleDescription = "Стрелки меняют время на 15 минут, Page Up и Page Down — на час.";
                 AccessibleRole = AccessibleRole.Slider;
                 BackColor = Surface;
                 Font = new Font("Segoe UI", 9);
+            }
+
+            public void SetLanguage(Language language)
+            {
+                AccessibleName = language[TextKey.PreviewTime];
+                AccessibleDescription = language[TextKey.PreviewHelp];
             }
 
             public int Minute

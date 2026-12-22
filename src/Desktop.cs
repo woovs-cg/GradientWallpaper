@@ -15,15 +15,44 @@ namespace GradientWallpaper
         private const string AppName = "GradientWallpaper";
         private static readonly string Cache = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName);
+        private const string UserSettings = @"HKEY_CURRENT_USER\" + SettingsKey;
+
+        public static string LanguageCode
+        {
+            get { return Registry.GetValue(UserSettings, "Language", null) as string; }
+            set { Registry.SetValue(UserSettings, "Language", value, RegistryValueKind.String); }
+        }
 
         public static bool Enabled
         {
             get
             {
-                object value = Registry.GetValue(@"HKEY_CURRENT_USER\" + SettingsKey, "Enabled", 0);
-                return value is int && (int)value == 1;
+                return GetNumber("Enabled", 0) == 1;
             }
-            set { Registry.SetValue(@"HKEY_CURRENT_USER\" + SettingsKey, "Enabled", value, RegistryValueKind.DWord); }
+            set { SetNumber("Enabled", value ? 1 : 0); }
+        }
+
+        public static bool Animated
+        {
+            get { return GetNumber("Animated", 0) == 1; }
+            set { SetNumber("Animated", value ? 1 : 0); }
+        }
+
+        public static int MotionSpeed
+        {
+            get { return SpeedScale.Snap(GetNumber("MotionSpeed", 100)); }
+            set { SetNumber("MotionSpeed", SpeedScale.Snap(value)); }
+        }
+
+        private static int GetNumber(string name, int fallback)
+        {
+            object value = Registry.GetValue(UserSettings, name, fallback);
+            return value is int ? (int)value : fallback;
+        }
+
+        private static void SetNumber(string name, int value)
+        {
+            Registry.SetValue(UserSettings, name, value, RegistryValueKind.DWord);
         }
 
         public static bool StartWithWindows

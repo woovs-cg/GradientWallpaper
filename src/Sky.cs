@@ -38,14 +38,14 @@ namespace GradientWallpaper
             return String.Format("{0:00}:{1:00}", minute / 60, minute % 60);
         }
 
-        public static string Phase(int minute)
+        public static TextKey Phase(int minute)
         {
-            if (minute < 300 || minute >= 1260) return "Ночь";
-            if (minute < 450) return "Рассвет";
-            if (minute < 600) return "Утро";
-            if (minute < 1020) return "День";
-            if (minute < 1110) return "Вечер";
-            return "Закат";
+            if (minute < 300 || minute >= 1260) return TextKey.Night;
+            if (minute < 450) return TextKey.Dawn;
+            if (minute < 600) return TextKey.Morning;
+            if (minute < 1020) return TextKey.Day;
+            if (minute < 1110) return TextKey.Evening;
+            return TextKey.Sunset;
         }
 
         private static double Smooth(double value)
@@ -85,16 +85,7 @@ namespace GradientWallpaper
             var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
             try
             {
-                var pixels = bitmap.LockBits(new Rectangle(0, 0, width, height),
-                    ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
-                try
-                {
-                    PaintPixels(pixels, width, height, minute);
-                }
-                finally
-                {
-                    bitmap.UnlockBits(pixels);
-                }
+                Paint(bitmap, minute, 0);
                 return bitmap;
             }
             catch
@@ -104,17 +95,41 @@ namespace GradientWallpaper
             }
         }
 
-        private static unsafe void PaintPixels(BitmapData pixels, int width, int height, double minute)
+        public static void Paint(Bitmap bitmap, double minute, double motion)
+        {
+            int width = bitmap.Width;
+            int height = bitmap.Height;
+            var pixels = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, bitmap.PixelFormat);
+            try { PaintPixels(pixels, width, height, minute, motion, bitmap.PixelFormat == PixelFormat.Format32bppArgb); }
+            finally { bitmap.UnlockBits(pixels); }
+        }
+
+        private static unsafe void PaintPixels(BitmapData pixels, int width, int height, double minute, double motion,
+            bool opaqueAlpha)
         {
             double[,] palette = Palette(minute);
-            double position = 0.62 + 0.24 * Math.Sin((minute - 600) * 2 * Math.PI / 1440);
+            double drift = Math.Sin(motion);
+            double secondWave = Math.Sin(2 * motion);
+            double turn = 1 - Math.Cos(motion);
+            double position = 0.62 + 0.24 * Math.Sin((minute - 600) * 2 * Math.PI / 1440)
+                + 0.16 * drift - 0.04 * turn;
+            double spread = 1 + 0.34 * secondWave + 0.12 * drift;
+            double depth = 1 + 0.29 * drift - 0.13 * secondWave;
             var horizon = new double[width];
             var light = new double[width];
+            var glowOffset = new double[width];
+            var glowDepth = new double[width];
             for (int x = 0; x < width; x++)
             {
                 double u = x / (double)Math.Max(1, width - 1);
-                horizon[x] = 0.65 - 0.17 * Math.Sin(u * Math.PI * 1.55 - 0.35) - 0.10 * u;
-                light[x] = (u - position) * (u - position) * 2.65;
+                horizon[x] = 0.65 - 0.17 * Math.Sin(u * Math.PI * 1.55 - 0.35 - drift * 0.65) - 0.10 * u;
+                double offset = u - position;
+                double widthScale = spread * (1 + 0.30 * secondWave * offset);
+                light[x] = offset * offset * 2.65 / (widthScale * widthScale);
+                glowOffset[x] = -0.05 * secondWave +
+                    0.16 * drift * offset + 0.07 * turn * Math.Sin(offset * Math.PI * 2);
+                double thickness = depth * (1 + 0.26 * secondWave * Math.Cos(offset * Math.PI * 2));
+                glowDepth[x] = 9 / (thickness * thickness);
             }
 
             for (int y = 0; y < height; y++)
@@ -124,9 +139,9 @@ namespace GradientWallpaper
                 for (int x = 0; x < width; x++)
                 {
                     double distance = v - horizon[x];
-                    double glowDistance = distance + 0.04;
+                    double glowDistance = distance + 0.04 - glowOffset[x];
                     double skyMix = Smooth((distance + 0.51) / 0.61);
-                    double glowMix = 0.83 * Smooth(1 - light[x] - glowDistance * glowDistance * 9);
+                    double glowMix = 0.83 * Smooth(1 - light[x] - glowDistance * glowDistance * glowDepth[x]);
                     double foreground = Smooth((distance - 0.06) / 0.48);
                     double b = (1 - foreground) * (1 - glowMix);
                     double top = b * (1 - skyMix);
@@ -136,6 +151,7 @@ namespace GradientWallpaper
                     for (int c = 0; c < 3; c++)
                         *row++ = (byte)(top * palette[0, c] + middle * palette[1, c] +
                             glow * palette[2, c] + foreground * palette[3, c] + noise);
+                    if (opaqueAlpha) *row++ = 255;
                 }
             }
         }
